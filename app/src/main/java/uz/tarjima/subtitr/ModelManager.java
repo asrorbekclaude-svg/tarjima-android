@@ -21,13 +21,17 @@ public class ModelManager {
 
     public static String modelUrl(String lang) {
         if ("en".equals(lang)) {
-            return "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip";
+            return "https://alphacephei.com/vosk/models/vosk-model-en-us-0.22-lgraph.zip";
         }
         return "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip";
     }
 
+    public static String sizeLabel(String lang) {
+        return "en".equals(lang) ? "~130 MB" : "~45 MB";
+    }
+
     public static File modelRoot(Context ctx, String lang) {
-        return new File(ctx.getFilesDir(), "model-" + lang);
+        return new File(ctx.getFilesDir(), "en".equals(lang) ? "model-en-lg" : "model-" + lang);
     }
 
     /** Model papkasini qaytaradi (ichida "am" yoki "conf" bor), yo'q bo'lsa null. */

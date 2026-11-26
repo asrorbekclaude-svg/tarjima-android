@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMS = 10;
     private static final int REQ_PROJECTION = 11;
 
-    private RadioButton langRu, langEn, srcPhone, srcMic;
+    private RadioButton langRu, langEn, srcPhone, srcMic, engGoogle, engVosk;
     private CheckBox showOriginal;
     private SeekBar sizeBar;
     private TextView sizeLabel, status;
@@ -110,6 +110,30 @@ public class MainActivity extends Activity {
         if (!canCapture || prefs.getBoolean("mic", false)) srcMic.setChecked(true); else srcPhone.setChecked(true);
         if (!canCapture) srcPhone.setText("Telefondagi video ovozi (Android 10+ kerak)");
 
+        title(col, "Nutqni tanish usuli");
+        RadioGroup eg = new RadioGroup(this);
+        engGoogle = new RadioButton(this);
+        engGoogle.setText("Google — aniqroq (Android 13+)");
+        engGoogle.setId(View.generateViewId());
+        engVosk = new RadioButton(this);
+        engVosk.setText("Vosk — oflayn, model yuklanadi");
+        engVosk.setId(View.generateViewId());
+        eg.addView(engGoogle);
+        eg.addView(engVosk);
+        col.addView(eg);
+        boolean canGoogle = Build.VERSION.SDK_INT >= 33;
+        engGoogle.setEnabled(canGoogle);
+        if (!canGoogle) engGoogle.setText("Google — aniqroq (Android 13+ kerak)");
+        if (canGoogle && "google".equals(prefs.getString("engine", "google"))) engGoogle.setChecked(true);
+        else engVosk.setChecked(true);
+        eg.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(RadioGroup g, int id) {
+                prefs.edit().putString("engine", engGoogle.isChecked() ? "google" : "vosk").apply();
+                refresh();
+            }
+        });
+
         title(col, "Subtitr o'lchami");
         sizeLabel = new TextView(this);
         col.addView(sizeLabel);
@@ -185,7 +209,7 @@ public class MainActivity extends Activity {
         help.setTextColor(Color.GRAY);
         help.setPadding(0, dp(16), 0, 0);
         help.setText("Qanday ishlatiladi:\n"
-                + "1) Video tilini tanlang va modelni bir marta yuklab oling (~45 MB).\n"
+                + "1) Video tilini tanlang. «Google» usuli eng aniq; «Vosk» uchun modelni bir marta yuklab oling.\n"
                 + "2) «Boshlash» ni bosing va ruxsatlarni bering.\n"
                 + "3) YouTube yoki boshqa ilovada videoni oching. Subtitr ekranning pastida chiqadi; "
                 + "uni barmoq bilan yuqoriga-pastga surish mumkin.\n\n"
@@ -208,9 +232,13 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
-        boolean ready = ModelManager.isReady(this, lang());
+        boolean modelReady = ModelManager.isReady(this, lang());
+        boolean google = engGoogle.isChecked();
+        boolean ready = google || modelReady;
         String name = "en".equals(lang()) ? "inglizcha" : "ruscha";
-        modelBtn.setText(ready ? "Model tayyor (" + name + ") — qayta yuklash" : "⬇  " + name + " modelni yuklab olish (~45 MB)");
+        modelBtn.setText(modelReady ? "Vosk model tayyor (" + name + ") — qayta yuklash"
+                : "⬇  Vosk " + name + " modelni yuklab olish (" + ModelManager.sizeLabel(lang()) + ")"
+                + (google ? "\n(ixtiyoriy: Google ishlamasa zaxira)" : ""));
         modelBtn.setEnabled(!downloading);
         startBtn.setEnabled(ready && !downloading && !SubtitleService.running);
         stopBtn.setEnabled(SubtitleService.running);
@@ -315,6 +343,7 @@ public class MainActivity extends Activity {
                 .putExtra(SubtitleService.EXTRA_RESULT_CODE, code)
                 .putExtra(SubtitleService.EXTRA_USE_MIC, mic)
                 .putExtra(SubtitleService.EXTRA_LANG, lang())
+                .putExtra(SubtitleService.EXTRA_ENGINE, engGoogle.isChecked() ? "google" : "vosk")
                 .putExtra(SubtitleService.EXTRA_TEXT_SIZE, (float) (sizeBar.getProgress() + 12))
                 .putExtra(SubtitleService.EXTRA_SHOW_ORIGINAL, showOriginal.isChecked());
         if (data != null) i.putExtra(SubtitleService.EXTRA_DATA, data);

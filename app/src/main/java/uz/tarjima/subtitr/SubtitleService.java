@@ -22,12 +22,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 
-import org.json.JSONObject;
-import org.vosk.LibVosk;
-import org.vosk.LogLevel;
-import org.vosk.Model;
-import org.vosk.Recognizer;
-
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -47,10 +41,12 @@ public class SubtitleService extends Service {
     public static final String EXTRA_USE_MIC = "useMic";
     public static final String EXTRA_TEXT_SIZE = "textSize";
     public static final String EXTRA_SHOW_ORIGINAL = "showOriginal";
+    public static final String EXTRA_ENGINE = "engine";
 
     private static final String CHANNEL = "subtitr";
     private static final int NOTIF_ID = 7;
-    private static final long PARTIAL_INTERVAL_MS = 1200;
+    private static final long PARTIAL_INTERVAL_MS = 1000;
+    private static final long CLEAR_AFTER_MS = 8000;
 
     public static volatile boolean running = false;
 
@@ -64,6 +60,19 @@ public class SubtitleService extends Service {
     private volatile boolean stop;
     private Translator translator;
     private volatile long finalSeq = 0;
+    private volatile long lastPartialAt = 0;
+    private volatile SpeechEngine engine;
+    private String lang;
+    private int rate;
+
+    // Ekrandagi holat (faqat asosiy oqimda o'zgaradi)
+    private String lastFinalTr = "", prevTr = "", curTr = "", curSrc = "";
+    private final Runnable clearRunnable = new Runnable() {
+        public void run() {
+            prevTr = curTr = curSrc = lastFinalTr = "";
+            if (overlay != null) overlay.setLines("", "", "");
+        }
+    };
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -79,7 +88,8 @@ public class SubtitleService extends Service {
         if (running) return START_NOT_STICKY;
 
         final boolean useMic = intent.getBooleanExtra(EXTRA_USE_MIC, false);
-        final String lang = intent.getStringExtra(EXTRA_LANG) == null ? "ru" : intent.getStringExtra(EXTRA_LANG);
+        lang = intent.getStringExtra(EXTRA_LANG) == null ? "ru" : intent.getStringExtra(EXTRA_LANG);
+        final boolean useGoogle = "google".equals(intent.getStringExtra(EXTRA_ENGINE)) && Build.VERSION.SDK_INT >= 33;
         float textSize = intent.getFloatExtra(EXTRA_TEXT_SIZE, 20f);
         boolean showOriginal = intent.getBooleanExtra(EXTRA_SHOW_ORIGINAL, true);
 
@@ -111,7 +121,7 @@ public class SubtitleService extends Service {
         try {
             overlay = new SubtitleOverlay(this, textSize, showOriginal);
             overlay.show();
-            overlay.setStatus("Model yuklanmoqda…");
+            overlay.setStatus(useGoogle ? "Ishga tushmoqda…" : "Model yuklanmoqda…");
         } catch (Exception e) {
             Log.e(TAG, "overlay", e);
             overlay = null;
@@ -121,7 +131,7 @@ public class SubtitleService extends Service {
         worker = new Thread(new Runnable() {
             @Override
             public void run() {
-                listenLoop(lang, useMic);
+                listenLoop(useMic, useGoogle);
             }
         }, "listen");
         worker.start();
@@ -197,20 +207,45 @@ public class SubtitleService extends Service {
         return rec;
     }
 
-    private void listenLoop(String lang, boolean useMic) {
-        Model model = null;
-        Recognizer rec = null;
-        AudioRecord audio = null;
-        try {
-            File dir = ModelManager.findModelDir(this, lang);
+    private final SpeechEngine.Callback engineCb = new SpeechEngine.Callback() {
+        public void onPartial(String text) {
+            submitPartial(text);
+        }
+
+        public void onFinal(String text) {
+            submitFinal(text);
+        }
+
+        public void onEngineFailed(final String reason) {
+            Log.w(TAG, "engine failed: " + reason);
+            final SpeechEngine failed = engine;
+            engine = null;
+            if (failed != null) failed.stop();
+            File dir = ModelManager.findModelDir(SubtitleService.this, lang);
             if (dir == null) {
-                status("Model topilmadi. Ilovani ochib modelni yuklab oling.");
+                status("Google nutq tanish bu telefonda ishlamadi. Ilovada «Vosk» ni tanlab, modelni yuklab oling.");
                 return;
             }
-            LibVosk.setLogLevel(LogLevel.WARNINGS);
-            model = new Model(dir.getAbsolutePath());
+            status("Google ishlamadi, oflayn Vosk ga o'tilmoqda…");
+            final File fdir = dir;
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        VoskEngine v = new VoskEngine(fdir, engineCb);
+                        v.start(rate);
+                        engine = v;
+                        status("Tinglanmoqda (Vosk)…");
+                    } catch (Exception e) {
+                        status("Xato: " + e.getMessage());
+                    }
+                }
+            }).start();
+        }
+    };
 
-            int rate = 0;
+    private void listenLoop(boolean useMic, boolean useGoogle) {
+        AudioRecord audio = null;
+        try {
             for (int r : new int[]{16000, 48000, 44100}) {
                 audio = createRecord(useMic, r);
                 if (audio != null) {
@@ -222,30 +257,29 @@ public class SubtitleService extends Service {
                 status("Ovozni ushlab bo'lmadi. Mikrofon rejimini sinab ko'ring.");
                 return;
             }
-            rec = new Recognizer(model, (float) rate);
+
+            SpeechEngine e;
+            if (useGoogle) {
+                e = new GoogleEngine(this, lang, engineCb);
+            } else {
+                File dir = ModelManager.findModelDir(this, lang);
+                if (dir == null) {
+                    status("Model topilmadi. Ilovani ochib modelni yuklab oling.");
+                    return;
+                }
+                e = new VoskEngine(dir, engineCb);
+            }
+            engine = e;
+            e.start(rate);
             audio.startRecording();
             status(useMic ? "Mikrofon tinglanmoqda…" : "Video ovozi tinglanmoqda…");
 
             short[] buf = new short[rate / 10];
-            String lastPartial = "";
-            long lastPartialAt = 0;
             while (!stop) {
                 int n = audio.read(buf, 0, buf.length);
                 if (n <= 0) continue;
-                if (rec.acceptWaveForm(buf, n)) {
-                    String text = new JSONObject(rec.getResult()).optString("text", "").trim();
-                    lastPartial = "";
-                    if (!text.isEmpty()) submitFinal(text);
-                } else {
-                    String partial = new JSONObject(rec.getPartialResult()).optString("partial", "").trim();
-                    long now = System.currentTimeMillis();
-                    if (!partial.isEmpty() && !partial.equals(lastPartial)
-                            && now - lastPartialAt > PARTIAL_INTERVAL_MS) {
-                        lastPartial = partial;
-                        lastPartialAt = now;
-                        submitPartial(partial);
-                    }
-                }
+                SpeechEngine cur = engine;
+                if (cur != null) cur.feed(buf, n);
             }
         } catch (Throwable t) {
             Log.e(TAG, "listen", t);
@@ -258,12 +292,25 @@ public class SubtitleService extends Service {
                 }
                 audio.release();
             }
-            if (rec != null) rec.close();
-            if (model != null) model.close();
+            SpeechEngine e = engine;
+            engine = null;
+            if (e != null) e.stop();
         }
     }
 
+    private static String lastWords(String s, int n) {
+        String[] w = s.trim().split("\\s+");
+        if (w.length <= n) return s.trim();
+        StringBuilder sb = new StringBuilder();
+        for (int i = w.length - n; i < w.length; i++) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(w[i]);
+        }
+        return sb.toString();
+    }
+
     private void submitFinal(final String text) {
+        if (text == null || text.trim().isEmpty()) return;
         finalSeq++;
         translatePool.execute(new Runnable() {
             @Override
@@ -274,21 +321,42 @@ public class SubtitleService extends Service {
                 } catch (Exception e) {
                     out = "[internet yo'q] " + text;
                 }
-                show(out, text);
+                final String tr = out;
+                main.post(new Runnable() {
+                    public void run() {
+                        prevTr = lastFinalTr;
+                        lastFinalTr = tr;
+                        curTr = tr;
+                        curSrc = text;
+                        render();
+                    }
+                });
             }
         });
     }
 
     private void submitPartial(final String text) {
+        long now = System.currentTimeMillis();
+        if (now - lastPartialAt < PARTIAL_INTERVAL_MS) return;
         if (!partialBusy.compareAndSet(false, true)) return; // oldingi so'rov hali tugamagan
+        lastPartialAt = now;
         final long seqAtStart = finalSeq;
+        final String piece = lastWords(text, 18);
         translatePool.execute(new Runnable() {
             @Override
             public void run() {
                 try {
-                    String out = translator.translate(text);
-                    // Agar shu orada to'liq gap kelgan bo'lsa, qisman natijani ko'rsatmaymiz
-                    if (seqAtStart == finalSeq) show(out, text);
+                    final String out = translator.translate(piece);
+                    main.post(new Runnable() {
+                        public void run() {
+                            // Shu orada gap yakunlangan bo'lsa, eski qisman natijani ko'rsatmaymiz
+                            if (seqAtStart != finalSeq) return;
+                            prevTr = lastFinalTr;
+                            curTr = out;
+                            curSrc = piece;
+                            render();
+                        }
+                    });
                 } catch (Exception ignored) {
                 } finally {
                     partialBusy.set(false);
@@ -297,13 +365,10 @@ public class SubtitleService extends Service {
         });
     }
 
-    private void show(final String translated, final String orig) {
-        main.post(new Runnable() {
-            @Override
-            public void run() {
-                if (overlay != null) overlay.setText(translated, orig);
-            }
-        });
+    private void render() {
+        if (overlay != null) overlay.setLines(prevTr, curTr, curSrc);
+        main.removeCallbacks(clearRunnable);
+        main.postDelayed(clearRunnable, CLEAR_AFTER_MS);
     }
 
     private void status(final String s) {
@@ -319,6 +384,7 @@ public class SubtitleService extends Service {
     public void onDestroy() {
         running = false;
         stop = true;
+        main.removeCallbacks(clearRunnable);
         if (worker != null) {
             try {
                 worker.join(1500);

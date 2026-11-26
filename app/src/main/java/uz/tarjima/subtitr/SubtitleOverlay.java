@@ -12,12 +12,16 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Boshqa ilovalar ustida turadigan, surib qo'yish mumkin bo'lgan subtitr oynasi. */
+/**
+ * Boshqa ilovalar ustida turadigan subtitr oynasi: yuqorida oldingi gap (xira),
+ * pastda hozirgi gap (yorqin). Matnlar bir-biriga qo'shilib ketmaydi.
+ */
 public class SubtitleOverlay {
+    private static final int MAX_CHARS = 110;
+
     private final WindowManager wm;
     private final LinearLayout root;
-    private final TextView main;
-    private final TextView original;
+    private final TextView prev, cur, orig;
     private final WindowManager.LayoutParams lp;
     private boolean shown;
 
@@ -26,30 +30,23 @@ public class SubtitleOverlay {
 
         root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(ctx, 10);
+        int pad = dp(ctx, 12);
         root.setPadding(pad, pad / 2, pad, pad / 2);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(170, 0, 0, 0));
+        bg.setColor(Color.argb(175, 0, 0, 0));
         bg.setCornerRadius(dp(ctx, 10));
         root.setBackground(bg);
 
-        original = new TextView(ctx);
-        original.setTextColor(Color.argb(200, 220, 220, 220));
-        original.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(11f, textSizeSp * 0.6f));
-        original.setGravity(Gravity.CENTER);
-        original.setMaxLines(2);
-        original.setVisibility(showOriginal ? View.VISIBLE : View.GONE);
+        prev = makeText(ctx, textSizeSp * 0.85f, Color.argb(170, 255, 255, 255));
+        cur = makeText(ctx, textSizeSp, Color.WHITE);
+        orig = makeText(ctx, Math.max(11f, textSizeSp * 0.55f), Color.argb(190, 255, 225, 120));
+        orig.setMaxLines(1);
+        orig.setVisibility(showOriginal ? View.VISIBLE : View.GONE);
+        cur.setText("Tinglanmoqda…");
 
-        main = new TextView(ctx);
-        main.setTextColor(Color.WHITE);
-        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
-        main.setGravity(Gravity.CENTER);
-        main.setMaxLines(3);
-        main.setShadowLayer(4f, 1f, 1f, Color.BLACK);
-        main.setText("Tinglanmoqda…");
-
-        root.addView(original);
-        root.addView(main);
+        root.addView(prev);
+        root.addView(cur);
+        root.addView(orig);
 
         lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -60,11 +57,7 @@ public class SubtitleOverlay {
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         lp.y = dp(ctx, 60);
-        int margin = dp(ctx, 8);
-        lp.horizontalMargin = 0;
-        root.setPadding(pad + margin, pad / 2, pad + margin, pad / 2);
 
-        // Barmoq bilan yuqoriga/pastga surish
         root.setOnTouchListener(new View.OnTouchListener() {
             float startY;
             int startLpY;
@@ -86,8 +79,29 @@ public class SubtitleOverlay {
         });
     }
 
+    private static TextView makeText(Context ctx, float sp, int color) {
+        TextView t = new TextView(ctx);
+        t.setTextColor(color);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setGravity(Gravity.CENTER);
+        t.setMaxLines(2);
+        t.setShadowLayer(4f, 1f, 1f, Color.BLACK);
+        return t;
+    }
+
     private static int dp(Context c, float v) {
         return (int) (v * c.getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    /** Uzun matnning faqat oxirgi qismini qoldiradi (so'z chegarasida). */
+    static String tail(String s) {
+        if (s == null) return "";
+        s = s.trim();
+        if (s.length() <= MAX_CHARS) return s;
+        String t = s.substring(s.length() - MAX_CHARS);
+        int sp = t.indexOf(' ');
+        if (sp > 0 && sp < 25) t = t.substring(sp + 1);
+        return "…" + t;
     }
 
     public void show() {
@@ -107,13 +121,18 @@ public class SubtitleOverlay {
         }
     }
 
-    public void setText(String translated, String orig) {
-        main.setText(translated);
-        original.setText(orig == null ? "" : orig);
+    public void setLines(String previous, String current, String original) {
+        setOrHide(prev, tail(previous));
+        setOrHide(cur, tail(current));
+        orig.setText(tail(original));
+    }
+
+    private static void setOrHide(TextView t, String s) {
+        t.setText(s);
+        t.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     public void setStatus(String s) {
-        main.setText(s);
-        original.setText("");
+        setLines("", s, "");
     }
 }
