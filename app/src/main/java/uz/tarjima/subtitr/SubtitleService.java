@@ -38,6 +38,7 @@ public class SubtitleService extends Service {
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_DATA = "data";
     public static final String EXTRA_LANG = "lang";
+    public static final String EXTRA_TARGET = "target";
     public static final String EXTRA_USE_MIC = "useMic";
     public static final String EXTRA_TEXT_SIZE = "textSize";
     public static final String EXTRA_SHOW_ORIGINAL = "showOriginal";
@@ -117,7 +118,8 @@ public class SubtitleService extends Service {
             }, main);
         }
 
-        translator = new Translator(lang, "uz");
+        String target = intent.getStringExtra(EXTRA_TARGET) == null ? "uz" : intent.getStringExtra(EXTRA_TARGET);
+        translator = new Translator(lang, target);
         try {
             overlay = new SubtitleOverlay(this, textSize, showOriginal);
             overlay.show();

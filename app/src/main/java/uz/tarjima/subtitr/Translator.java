@@ -33,6 +33,7 @@ public class Translator {
     public String translate(String text) throws Exception {
         text = text.trim();
         if (text.isEmpty()) return "";
+        if (source.equals(target)) return text; // tarjimasiz, faqat subtitr
         String hit = cached(text);
         if (hit != null) return hit;
 

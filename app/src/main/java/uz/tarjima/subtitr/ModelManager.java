@@ -20,14 +20,11 @@ public class ModelManager {
     }
 
     public static String modelUrl(String lang) {
-        if ("en".equals(lang)) {
-            return "https://alphacephei.com/vosk/models/vosk-model-en-us-0.22-lgraph.zip";
-        }
-        return "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip";
+        return Langs.voskUrl(lang);
     }
 
     public static String sizeLabel(String lang) {
-        return "en".equals(lang) ? "~130 MB" : "~45 MB";
+        return Langs.voskSize(lang);
     }
 
     public static File modelRoot(Context ctx, String lang) {

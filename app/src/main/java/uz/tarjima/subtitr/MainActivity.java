@@ -23,6 +23,9 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -32,7 +35,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMS = 10;
     private static final int REQ_PROJECTION = 11;
 
-    private RadioButton langRu, langEn, srcPhone, srcMic, engGoogle, engVosk;
+    private RadioButton srcPhone, srcMic, engGoogle, engVosk;
+    private Spinner srcSpin, dstSpin;
     private CheckBox showOriginal;
     private SeekBar sizeBar;
     private TextView sizeLabel, status;
@@ -70,29 +74,16 @@ public class MainActivity extends Activity {
         sv.addView(col);
 
         TextView head = new TextView(this);
-        head.setText("Videodagi ruscha yoki inglizcha nutqni jonli eshitib, o'zbekcha subtitr qilib ko'rsatadi.");
+        head.setText("Videodagi nutqni (ruscha, inglizcha, turkcha, o'zbekcha) jonli eshitib, tanlangan tilda subtitr qilib ko'rsatadi.");
         head.setTextSize(15);
         col.addView(head);
 
-        title(col, "Video tili");
-        RadioGroup lg = new RadioGroup(this);
-        langRu = new RadioButton(this);
-        langRu.setText("Ruscha");
-        langRu.setId(View.generateViewId());
-        langEn = new RadioButton(this);
-        langEn.setText("Inglizcha");
-        langEn.setId(View.generateViewId());
-        lg.addView(langRu);
-        lg.addView(langEn);
-        col.addView(lg);
-        if ("en".equals(prefs.getString("lang", "ru"))) langEn.setChecked(true); else langRu.setChecked(true);
-        lg.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(RadioGroup g, int id) {
-                prefs.edit().putString("lang", lang()).apply();
-                refresh();
-            }
-        });
+        title(col, "Video tili (nima eshitiladi)");
+        srcSpin = makeSpinner(Langs.SRC_NAMES, Langs.indexOf(Langs.SRC_CODES, prefs.getString("lang", "ru")));
+        col.addView(srcSpin);
+        title(col, "Subtitr tili (nimaga tarjima qilinadi)");
+        dstSpin = makeSpinner(Langs.DST_NAMES, Langs.indexOf(Langs.DST_CODES, prefs.getString("target", "uz")));
+        col.addView(dstSpin);
 
         title(col, "Qaysi ovozni eshitsin");
         RadioGroup sg = new RadioGroup(this);
@@ -222,7 +213,30 @@ public class MainActivity extends Activity {
     }
 
     private String lang() {
-        return langEn.isChecked() ? "en" : "ru";
+        return Langs.SRC_CODES[Math.max(0, srcSpin.getSelectedItemPosition())];
+    }
+
+    private String target() {
+        return Langs.DST_CODES[Math.max(0, dstSpin.getSelectedItemPosition())];
+    }
+
+    private Spinner makeSpinner(String[] names, int sel) {
+        Spinner sp = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        sp.setSelection(sel);
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (srcSpin == null || dstSpin == null || engGoogle == null) return;
+                prefs.edit().putString("lang", lang()).putString("target", target()).apply();
+                refresh();
+            }
+
+            public void onNothingSelected(AdapterView<?> p) {
+            }
+        });
+        return sp;
     }
 
     @Override
@@ -235,7 +249,7 @@ public class MainActivity extends Activity {
         boolean modelReady = ModelManager.isReady(this, lang());
         boolean google = engGoogle.isChecked();
         boolean ready = google || modelReady;
-        String name = "en".equals(lang()) ? "inglizcha" : "ruscha";
+        String name = Langs.SRC_NAMES[Langs.indexOf(Langs.SRC_CODES, lang())].toLowerCase();
         modelBtn.setText(modelReady ? "Vosk model tayyor (" + name + ") — qayta yuklash"
                 : "⬇  Vosk " + name + " modelni yuklab olish (" + ModelManager.sizeLabel(lang()) + ")"
                 + (google ? "\n(ixtiyoriy: Google ishlamasa zaxira)" : ""));
@@ -343,6 +357,7 @@ public class MainActivity extends Activity {
                 .putExtra(SubtitleService.EXTRA_RESULT_CODE, code)
                 .putExtra(SubtitleService.EXTRA_USE_MIC, mic)
                 .putExtra(SubtitleService.EXTRA_LANG, lang())
+                .putExtra(SubtitleService.EXTRA_TARGET, target())
                 .putExtra(SubtitleService.EXTRA_ENGINE, engGoogle.isChecked() ? "google" : "vosk")
                 .putExtra(SubtitleService.EXTRA_TEXT_SIZE, (float) (sizeBar.getProgress() + 12))
                 .putExtra(SubtitleService.EXTRA_SHOW_ORIGINAL, showOriginal.isChecked());

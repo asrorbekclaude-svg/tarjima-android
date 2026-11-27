@@ -44,7 +44,7 @@ public class GoogleEngine implements SpeechEngine {
 
     public GoogleEngine(Context ctx, String lang, Callback cb) {
         this.ctx = ctx.getApplicationContext();
-        this.langTag = "en".equals(lang) ? "en-US" : "ru-RU";
+        this.langTag = Langs.googleTag(lang);
         this.cb = cb;
     }
 
